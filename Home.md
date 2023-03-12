@@ -10,11 +10,32 @@ Az AJAX kéréseket a jquery-3.6.3 keretrendszerrel kezelem.
 Konténerizációra a docker engine 23.01-es verziójával készült
 
 Telepítési és alkalmazásutasítások:
-A konténerizáció során alapvetően három image-et építettem egybe, a php-7.4-es a mongodb 4.18-as és az nginx-alpine stable image-eit, méghozzá úgy, hogy az nginx függ a php és a mongodb konténertől, ezek nélkül tehát az alkalmazás nem indítható. A konténer összeállítását a Docker compose segítségével végeztem el.
+A konténerizáció során alapvetően három konténert építettem egy hálózatba, egy Alpine-php-7.4-es a mongodb 4.18-as és az nginx stable image-eit, méghozzá úgy, hogy az nginx függ a php és a mongodb konténertől, ezek nélkül tehát az alkalmazás nem indítható. A hálózat összeállítását a Docker compose segítségével végeztem el.
 Az operációs rendszer és a php 7.4-es telepítése
-Az operációs rendszernek a Linux Alpine-t választottam, mivel ez a legkisebb distro, ami elérhető, a php 7.4 a sajátgépemen adott választás, így a konténernek is ezt választottam. A telepítéshez egy dockerfile-t hoztam létre, ami 
-A php-7.4-es image önmagában nem tartalamazza a mongodb drivert, így ezt a pecl-el először fel kell telepíteni az alpine-ra, az alábbi utasítások szerint:
+Ehhez alapvetőan saját image-et építettem, ami összerak egy oprendszert és egy php-7.4-est, éslefuttat néhány utasítást
+Az operációs rendszernek a Linux Alpine-t választottam, mivel ez a legkisebb distro, ami elérhető, a php 7.4 a sajátgépemen adott választás, így a konténernek is ezt választottam. Az Alpine-t és a php 7.4-esból egy imageleírója a Dockerfile, ez előszöris összekombinál egy alpnie stable distrot a php 7.4 alapverziójával.
+A php-7.4-es image önmagában nem tartalamazza a mongodb drivert, így ezt a pecl-el először le kell szedni, tehát a Dockerfile-on belül le kell futtatnunk a driver letöltését, a phpize-zal össze kell raknunk a drivert, majd a feleslegessé vált adatokat törölnünk kell, az alábbi utasítások szerint:
+apk --update add --virtual build-dependencies build-base openssl-dev autoconf \
+  && pecl install mongodb \
+  && docker-php-ext-enable mongodb \
+  && apk del build-dependencies build-base openssl-dev autoconf \
+  && rm -rf /var/cache/apk/*
+Ezután a php konténerünk már alkalmas lesz arra, hogy a mongodb-vel kommunikáljon. A létrehozott php konténert a 9000-es porton indítottam el.
+A mongodb 4.4.18-as verziója a legfrissebb, ami még alkalmas a php-7.4-es driverével való kommunikációra, így ezt az image-et húztam le a docker compose segítségével.
+A MONGO_INITDB_ROOT_USERNAME és a MONGO_INITDB_ROOT_PASSWORD környezeti változókban beállítottam a root felhasználónevet és a jelszavat, amivel a mongodb-hez hozzá lehet férni, majd a mongod utasítással ezeket betároltam az admin adatbázisba, innentől a teljes mongodb klaszter csak ezen adatok birtokában elérhető. A docker networkön belül a szokásos 27017-es portot, a külső elérési pontnak a 27018-as portot állítottam, be, így az applikáció a 17-es, a Compass a 18-as porton keresztül éri majd el az adatbázist.
+Végül a webszervert készítettem el, erre az apache-nál kisebb nginx legfrissebb verziójának image-ét választottam. Az nginx beállításaira,mint a logfile-ok helye az Alpine distron, a kezdőoldal általános neve, és a root location, mivel laravel esetén ez mindenképpen a public könyvtár, ezért erre állítva a root-ot az nginx mindenfajta egyéb konfigurációk nélkül egyből a kezdőlapot fogja megjeleníteni. Az alkalmazás és a webszerver közötti kommunikációra a fastcgi-t állítottam be.
+Az elkészült webszervert developmentben a 8080-as portra engedtem ki, productionben a 80-as portra állítva a továbbiakban nem lesz szükség arra, hogy a webcím mellé portot is megadjon a felhasználó, egyből be fog tölteni, de developmentben a 80-as portra állítani nem tartottam célszerűnek, mivel akkor más webszerver indítása esetén egyből konfliktusba kerülne.
 
+A Laravel telepítése:
+A php 7.4-es-hez a legfrissebb Laravel verzió a Laravel 8-as, így a munkámhoz ezt választottam, és a composer segítségével feltelepítettem.
+Mivel az Eloquent nem tartalmaz MongoDB specifikus drivert, ezért a jenssegers/mongodb 3.8-as verzióját szedtem le a composer segítségével. a jenssegers/mongodb nagyon hasonlatos az Eloquenthez, azzal az egy határozott különbséggel, hogy nincs benne tranzakciókezelés.
 
+A Codeception teszt framework telepítése:
+Mivel a Codeception frameworkben nagyon egyszerűen lehet end-to-end teszteket is írni, amellett, hogy a unit és integrációs tesztekhez a phpunitot használja, és a phpunit szintaxisát is megérti, ezért emellett a teszt framework mellett döntöttem. A Codeception a teszteket suite-ekbe szervezi, minde suite-nek saját konfigurációs beállításai vannak, a megfelelő yaml file-okban pl.: unit.yml, functional.yml
+A composer segítségével a Codeception 4.2-es verzióját telepítettem fel, ez a legfrissebb, ami még fut a php-7.4-essel. Az alap telepítés már alkalmas arra, hogy unit teszteket futtasson, mivel megvan benne a mockery és a phpunit, de ahhoz, hogy a tényleges adatbázissal és a browserrel kommunikálni tudjon további modulok telepítésére van szükség.
+A laravel modul:
+Minthogy nem szeretném, hogy az éles adatbázisomat a tesztek széttúrják, és mivel sajnos nincs tranzakciókezelésem, ezért felétlenül szükségem volt egy tesztadatbázisra, és arra a képességre, hogy a Laravel teszt módban ne az éles, hanem a tesztadatbázist érje el. Ehhez létrehoztam egy env.testing file-t,ami a tesztadatbázishoz való hozzáférési adatokat tartalmazza, viszont ahhoz, hogy a Codeception ezt az env file-t használja szükség van egy speciális laravel modulra. A modul composeren keresztül elérhető, telepítése után az adott suite-nek megfelelő environment tölthető be.
+A MongoDB modul:
+Az olyan tesztekben, amik hozzáférhetnek az adatbázisokhoz célszerű a használata, mivel egy az éles adatbázisból generált dump segítségével el tudja készíteni az éles adatbázis pontos másolatát a tesztadatbázisban, és ezt újra is tudja írni minden egyes teszt előtt. Ehhez csak egy a klaszterhez 
 
 
