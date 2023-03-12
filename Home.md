@@ -32,10 +32,32 @@ Mivel az Eloquent nem tartalmaz MongoDB specifikus drivert, ezért a jenssegers/
 
 A Codeception teszt framework telepítése:
 Mivel a Codeception frameworkben nagyon egyszerűen lehet end-to-end teszteket is írni, amellett, hogy a unit és integrációs tesztekhez a phpunitot használja, és a phpunit szintaxisát is megérti, ezért emellett a teszt framework mellett döntöttem. A Codeception a teszteket suite-ekbe szervezi, minde suite-nek saját konfigurációs beállításai vannak, a megfelelő yaml file-okban pl.: unit.yml, functional.yml
-A composer segítségével a Codeception 4.2-es verzióját telepítettem fel, ez a legfrissebb, ami még fut a php-7.4-essel. Az alap telepítés már alkalmas arra, hogy unit teszteket futtasson, mivel megvan benne a mockery és a phpunit, de ahhoz, hogy a tényleges adatbázissal és a browserrel kommunikálni tudjon további modulok telepítésére van szükség.
+A composer segítségével a Codeception 4.2-es verzióját telepítettem fel, ez a legfrissebb, ami még fut a php-7.4-essel. Az alap telepítés már alkalmas arra, hogy unit teszteket futtasson, mivel megvan benne a mockery és a phpunit, de ahhoz, hogy a tényleges adatbázissal és a browserrel kommunikálni tudjon további modulok telepítésére van szükség. Mindemellett, bár a unittester alkalmassá tehető arra, hogy adatbázist írjon,  úgy döntöttem, hogy egy teljesen külön suite-et csinálok ezeknek a teszteknek DatabaseIntegration suite névvel, így a unittesztek továbbra is egységbezárva maradnak, és a repository műveletek is ellenőrizhetőek. A DatabaseIntegration suite mindent a unittesztekből örököl, csak a Laravel és a Mongodb modulok segítségével hozzá tud férni az adatbázishoz is.
 A laravel modul:
-Minthogy nem szeretném, hogy az éles adatbázisomat a tesztek széttúrják, és mivel sajnos nincs tranzakciókezelésem, ezért felétlenül szükségem volt egy tesztadatbázisra, és arra a képességre, hogy a Laravel teszt módban ne az éles, hanem a tesztadatbázist érje el. Ehhez létrehoztam egy env.testing file-t,ami a tesztadatbázishoz való hozzáférési adatokat tartalmazza, viszont ahhoz, hogy a Codeception ezt az env file-t használja szükség van egy speciális laravel modulra. A modul composeren keresztül elérhető, telepítése után az adott suite-nek megfelelő environment tölthető be.
+Minthogy nem szeretném, hogy az éles adatbázisomat a tesztek széttúrják, és mivel sajnos nincs tranzakciókezelésem, ezért felétlenül szükségem volt egy tesztadatbázisra, és arra a képességre, hogy a Laravel teszt módban ne az éles, hanem a tesztadatbázist érje el. Ehhez létrehoztam egy env.testing file-t,ami a tesztadatbázishoz való hozzáférési adatokat tartalmazza, viszont ahhoz, hogy a Codeception ezt az env file-t használja szükség van egy speciális laravel modulra. A modul composeren keresztül elérhető, telepítése után az adott suite-nek megfelelő environment tölthető be.  Az egyetlen probléma a codeceptionnel, hogy az adatbázisműveleteket tranzakciókkal akarja végrehajtani, ami alapesetben bölcs döntés lenne, mivel így ellenőrizhető az adatbázisművelet anélkül, hogy a tesztadat ténylegesen perzisztálásra kerülne,viszont mivel a MongoDB használata volt az alapkövetelmény,amin belül nincs tranzakciókezelés, ezért sajnos az eredeti 
+vendor/codeception/codeception/src/Codeception/Module/Laravel.php fileban a cleanupot false-ra kell állítani a config tömbben.
+$this->config = array_merge(
+            [
+                'cleanup' => true,
+                'run_database_migrations' => false,
+                'database_migrations_path' => null,
+                'run_database_seeder' => false,
+                'database_seeder_class' => '',
+                'environment_file' => '.env',
+                'bootstrap' => 'bootstrap' . DIRECTORY_SEPARATOR . 'app.php',
+                'root' => '',
+                'packages' => 'workbench',
+                'vendor_dir' => 'vendor',
+                'disable_exception_handling' => true,
+                'disable_middleware' => false,
+                'disable_events' => false,
+                'disable_model_events' => false,
+            ],
+            (array)$config
+Bár nagyon szerencsétlen megoldás a telepített forrásfájlokat változtatni, de sajnos sehogy máshogy nem lehet kiküszöbölni a problémát, hogy mindenáron tranzkciók segítségével akar a teszt adatbázisműveletet végrehajtani.
 A MongoDB modul:
-Az olyan tesztekben, amik hozzáférhetnek az adatbázisokhoz célszerű a használata, mivel egy az éles adatbázisból generált dump segítségével el tudja készíteni az éles adatbázis pontos másolatát a tesztadatbázisban, és ezt újra is tudja írni minden egyes teszt előtt. Ehhez csak egy a klaszterhez 
+Az olyan tesztekben, amik hozzáférhetnek az adatbázisokhoz célszerű a használata, mivel egy az éles adatbázisból generált dump segítségével el tudja készíteni az éles adatbázis pontos másolatát a tesztadatbázisban, és ezt újra is tudja írni minden egyes teszt előtt. Ehhez csak egy a klaszter uri-jára a klaszter felhasználónevére és passwordjére van szükség. Helytakarékosság szempontjából úgy találtam célszerűnek, hogy a tesztadatbázist a sajátgépemen található mongo klaszterre állítom a mongo konténer helyett, mivel productionbe még véletlenül sem szeretném kideployolni. 
+A Webdriver modul:
+A Codeception alapból egy phpbrowser modullal érkezik, ami nagyon kis erőforrásigényű headless virtuális böngészőnek feleltethető meg, melyben html és php megjelenítések, akciók kattintások és egyebek tesztelhetőek, de CSS és javascript nem. A funkcionális tesztek csak a phpbrowsert tudják használni, viszont egy tényleges end-to-end teszthez szükség van egy valódi böngészőre is. Ehhez alapvetően két külön egységre van szükség, a selenium webdriverre, amin keresztül a tesztkörnyezet utasításokat tud adni a konkrét böngészőnek, és a codeception webdriver modulra, ami megmondja, hogy a codeception hogyan tudja elérni a selenium webdrivert. Ez többféle módon is történhet,a legegyszerűbb, ha a tesztelésre használt böngésző egzakt verziójához letöltjük a megfelelő selenium drivert, ez esetben azonban nagyon erősen függünk a böngészőverziótól, mivel ha a böngésző frissül, akkor új selenium webdrivert kell hozzá letölteni.
 
 
